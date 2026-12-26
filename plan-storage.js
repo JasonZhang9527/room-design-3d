@@ -1,5 +1,10 @@
 /* Pure frontend floorplan catalog and named design storage. Coordinates: mm. */
 const DESIGN_STORE = 'huxing-designs-v2';
+const SUPERSEDED_FLOORPLAN_IDS = new Set([
+  'two-bedroom-lianjia-20261122', 'two-bedroom-lianjia-20261122-corrected', 'two-bedroom-lianjia-20261122-north-door',
+  'two-bedroom-double-bay-20261122', 'two-bedroom-double-bay-20261122-windows', 'two-bedroom-double-bay-20261122-corner-entry', 'two-bedroom-double-bay-20261122-north-entry', 'two-bedroom-double-bay-20261122-north-wall',
+  'two-bedroom-north-dining-20261122', 'two-bedroom-north-dining-20261122-bath-slide', 'two-bedroom-north-dining-20261122-bath-slide-wide', 'two-bedroom-north-dining-20261122-bath-slide-full'
+]);
 let designDB = {version:2,plans:{}}, catalog = [], activeDesign = null, changingPlan = false;
 const copyData = value => JSON.parse(JSON.stringify(value));
 function assertData(ok, message){ if (!ok) throw new Error(message); }
@@ -97,6 +102,7 @@ async function switchPlan(id){
     // Only adopt a newer classification when every coordinate and array index matches.
     // Keep saved snapshots for structural revisions so furniture and demolition IDs remain valid.
     if(id==='two-bedroom-lianjia-6689')upgradePlanStructure(b,p);else upgradeWallClassification(b,p);
+    if(b)b.floorplan.name=p.name;
     installPlan(b?validatePlan(b.floorplan):p);
     if(!b){ b={floorplan:copyData(currentPlan),active:'default',designs:{default:{name:'默认方案',state:defaultState()}}}; designDB.plans[id]=b;
       if(id==='original'){try{const old=JSON.parse(localStorage.getItem(STORE));if(old)b.designs.default.state=normalizeDesign(old,currentPlan);}catch(e){toast('旧方案无法迁移，原存储已保留');}}
@@ -139,6 +145,16 @@ async function bootPlans(){
   const app=$('.app'); app.inert=true;
   try {
     const raw=localStorage.getItem(DESIGN_STORE); if(raw){try{designDB=JSON.parse(raw);assertData(designDB.version===2 && designDB.plans && typeof designDB.plans==='object','本地存储格式无效');}catch(e){throw new Error('本地方案库损坏，请先备份浏览器存储后处理');}}
+    const datedOld='two-bedroom-north-dining-20261122-bath-slide-full', datedNew='two-bedroom-north-dining-20261226-bath-slide-full';
+    const datedBucket=designDB.plans[datedOld];
+    if(datedBucket && !designDB.plans[datedNew]){
+      datedBucket.floorplan.id=datedNew;
+      datedBucket.floorplan.name='2026-12-26 · 两室一厅 · 北餐厅南阳台户型';
+      designDB.plans[datedNew]=datedBucket;
+      if(designDB.lastPlan===datedOld)designDB.lastPlan=datedNew;
+    }
+    for(const id of SUPERSEDED_FLOORPLAN_IDS)delete designDB.plans[id];
+    if(SUPERSEDED_FLOORPLAN_IDS.has(designDB.lastPlan))delete designDB.lastPlan;
     const list=await fetchJSON('floorplans/list.json'); catalog=list.floorplans;
     assertData(Array.isArray(catalog) && catalog.length && new Set(catalog.map(p=>p.id)).size===catalog.length,'户型列表无效');
     catalog.forEach(p=>assertData(typeof p.id==='string' && typeof p.name==='string' && typeof p.file==='string' && !p.file.includes('..') && !p.file.includes(':'),'列表条目无效'));
