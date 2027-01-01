@@ -65,6 +65,11 @@
       "id": "two-bedroom-north-dining-20261226-bath-slide-full",
       "name": "2026-12-26 · 两室一厅 · 北餐厅南阳台户型",
       "file": "two-bedroom-north-dining-20261226-bath-slide-full.json"
+    },
+    {
+      "id": "one-bedroom-kitchen-entry",
+      "name": "厨房入户 · 一室一厅带阳台",
+      "file": "one-bedroom-kitchen-entry.json"
     }
   ]
 }
