@@ -56,7 +56,8 @@ main{position:relative;overflow:hidden;background:var(--paper)}
 #plan.panning{cursor:grabbing}
 #plan.tool-measure{cursor:crosshair}
 #plan.tool-build{cursor:crosshair}
-#plan.tool-door{cursor:crosshair}
+#plan.tool-door,#plan.tool-window{cursor:crosshair}
+#plan.tool-window [data-window-host]{fill:#4b9383;stroke:#286e60;stroke-width:2;vector-effect:non-scaling-stroke}
 #plan .wall{pointer-events:none}
 #plan .added-wall{pointer-events:all;cursor:pointer}
 #plan.tool-demolish .wall{pointer-events:all;cursor:pointer}
@@ -244,6 +245,7 @@ main.drawer-panel #fab{opacity:0;visibility:hidden}
       <button class="btn" data-tool="measure" title="测量 (M)" data-en-title="Measure (M)" data-en="Measure">测量</button>
       <button class="btn" data-tool="demolish" title="拆改非承重墙 (X)" data-en-title="Demolish non-bearing walls (X)" data-en="Demolish">拆改墙体</button>
       <button class="btn" data-tool="build" title="新建墙体 (W)" data-en-title="Build wall (W)" data-en="Build wall">新建墙体</button>
+      <button class="btn" data-tool="window" data-en="Install window">安装窗户</button>
       <button class="btn" data-tool="door" title="安装门 (D)" data-en-title="Place door (D)" data-en="Place door">安装门</button>
     </div>
     <div class="grp only2d">
@@ -359,7 +361,7 @@ const NAMES_EN = {
   '橡木地板':'Oak Flooring', '胡桃木地板':'Walnut Flooring', '800 地砖':'800 Tile', '600 地砖':'600 Tile', '大理石':'Marble',
   '300 防滑砖':'300 Anti-slip Tile', '水磨石':'Terrazzo', '满铺地毯':'Wall-to-wall Carpet',
   '卧室':'Bedroom', '餐厨':'Dining & Kitchen', '卫浴':'Bathroom', '家电':'Appliances', '书房 · 休闲':'Study & Leisure',
-  '双人床 1.8m':'Double Bed 1.8m', '双人床 1.5m':'Double Bed 1.5m', '双人床':'Double Bed', '单人床':'Single Bed', '婴儿床':'Crib',
+  '双人床 1.8m':'Double Bed 1.8m', '双人床 1.5m':'Double Bed 1.5m', '双人床':'Double Bed', '双层上下铺':'Bunk Bed','单人床':'Single Bed', '婴儿床':'Crib',
   '床头柜':'Nightstand', '衣柜':'Wardrobe', '小衣柜':'Small Wardrobe', '梳妆台':'Dresser', '书桌':'Desk', '椅子':'Chair',
   '书架':'Bookshelf', '飘窗垫':'Bay Cushion', '三人沙发':'3-Seat Sofa', '双人沙发':'Loveseat', '转角沙发':'Corner Sofa',
   '单人沙发':'Armchair', '懒人沙发':'Beanbag', '茶几':'Coffee Table', '边几':'Side Table', '电视柜':'TV Stand', '地毯':'Rug',
@@ -399,6 +401,7 @@ const MATS = {
 const LIB = [
   {cat:'卧室', items:[
     ['bed','双人床 1.8m',1800,2000,'#c9d6df'],['bed','双人床 1.5m',1500,2000,'#d8c7dc'],['bed','单人床',1200,2000,'#e8d5b5'],
+    ['bunkbed','双层上下铺',900,2000,'#abc8c1'],
     ['crib','婴儿床',1250,700,'#efe3d0'],['nightstand','床头柜',450,400,'#e8dccb'],['wardrobe','衣柜',2000,600,'#efe6d8'],
     ['wardrobe','小衣柜',1200,550,'#efe6d8'],['dresser','梳妆台',1000,450,'#efe6d8'],['desk','书桌',1200,600,'#e2cfb4'],
     ['chair','椅子',450,480,'#cfc6b8'],['bookshelf','书架',800,300,'#e2cfb4'],['baycushion','飘窗垫',520,1800,'#e7dccd']]},
@@ -435,7 +438,7 @@ function defaultFurniture(){ return structuredClone(currentPlan?.furniture || []
 
 function defaultState(){
   const rooms = {}; ROOMS.forEach(r => rooms[r.id] = {name:r.name, mat:r.mat});
-  return {furniture:defaultFurniture(), rooms, demolished:[], removedOpenings:[], addedWalls:[], addedDoors:[], measures:[]};
+  return {furniture:defaultFurniture(), rooms, demolished:[], removedOpenings:[], addedWalls:[], addedDoors:[], addedWindows:[], measures:[]};
 }
 
 const STORE = 'huxing-design-v1';
@@ -479,6 +482,65 @@ function wallDoorPieces(r){
   const vertical=r[3]-r[1]>r[2]-r[0],axis=vertical?1:0,end=axis+2;let pieces=[r.slice(0,4)],holes=[];
   for(const d of state.addedDoors||[]){if(d.vertical!==vertical)continue;const cross=vertical?d.x:d.y;if(cross<r[1-axis]||cross>r[3-axis])continue;const center=vertical?d.y:d.x,lo=Math.max(r[axis],center-d.width/2),hi=Math.min(r[end],center+d.width/2);if(hi<=lo)continue;const hole=r.slice(0,4);hole[axis]=lo;hole[end]=hi;holes.push(hole);pieces=pieces.flatMap(p=>{if(hi<=p[axis]||lo>=p[end])return [p];const out=[];if(lo>p[axis]){const a=p.slice();a[end]=lo;out.push(a);}if(hi<p[end]){const b=p.slice();b[axis]=hi;out.push(b);}return out;});}
   return {pieces,holes};
+}
+// Window positions are relative to their host, so they follow moved partitions.
+function partitionLayout(rect, host, height=2800, excludedId=null){
+  const layout=wallDoorPieces(rect);
+  const axis=rect[3]-rect[1]>rect[2]-rect[0]?1:0;
+  const end=axis+2;
+  layout.windows=[];
+  for(const win of state.addedWindows||[]){
+    if(win.id===excludedId || win.host!==host || height<win.head) continue;
+    const center=rect[axis]+win.position*(rect[end]-rect[axis]);
+    const lo=center-win.width/2, hi=center+win.width/2;
+    const index=layout.pieces.findIndex(piece=>piece[axis]<=lo+0.001 && piece[end]>=hi-0.001);
+    if(index<0) continue;
+    const piece=layout.pieces[index], opening=piece.slice(), before=piece.slice(), after=piece.slice();
+    opening[axis]=before[end]=lo;
+    opening[end]=after[axis]=hi;
+    layout.pieces.splice(index,1,...[before,after].filter(part=>part[end]>part[axis]+0.001));
+    layout.windows.push({...win,rect:opening,height});
+  }
+  return layout;
+}
+function windowHosts(){
+  return WALLS.flatMap((rect,i)=>rect[4]==='n' && !state.demolished.includes('w'+i)
+    ? [{host:'w'+i,rect,height:2800}] : []).concat((state.addedWalls||[]).map(w=>({
+      host:'added:'+w.id,rect:addedWallRect(w),height:w.height
+    })));
+}
+function installedWindows(){
+  return windowHosts().flatMap(({rect,host,height})=>partitionLayout(rect,host,height).windows);
+}
+function installWindow(point,target){
+  const wall=target.closest('[data-wall],[data-added-wall]');
+  const key=wall?.hasAttribute('data-added-wall')?'added:'+wall.dataset.addedWall:wall?.dataset.wall;
+  const tolerance=Math.min(250,10/view.s);
+  let best=null, nearest=Infinity;
+  for(const host of windowHosts()){
+    if(key && key!==host.host) continue;
+    const {rect,height}=host;
+    for(const piece of partitionLayout(rect,host.host,height).pieces){
+      const x=Math.max(piece[0],Math.min(piece[2],point.x));
+      const y=Math.max(piece[1],Math.min(piece[3],point.y));
+      const distance=Math.hypot(x-point.x,y-point.y);
+      if(distance<=tolerance && distance<nearest){
+        best={host,piece,x,y}; nearest=distance;
+      }
+    }
+  }
+  if(!best) return toast(tr('请点绿色墙段安装窗户；空白开口和已有窗户不能再装窗','Click a green wall segment. Existing openings cannot host a window.'));
+  const {host,piece}=best,{rect,height}=host;
+  const axis=rect[3]-rect[1]>rect[2]-rect[0]?1:0,end=axis+2;
+  const at=axis?best.y:best.x;
+  if(!piece || piece[end]-piece[axis]<300 || height<1200)
+    return toast(tr('这段墙的可用宽度或高度不足','This wall section is too narrow or too low'));
+  const width=Math.min(1000,Math.floor(piece[end]-piece[axis]));
+  const center=Math.max(piece[axis]+width/2,Math.min(piece[end]-width/2,at));
+  const win={id:uid(),host:host.host,position:(center-rect[axis])/(rect[end]-rect[axis]),width,sill:900,head:Math.min(height,2100)};
+  ui.sel={kind:'window',id:win.id};
+  mutate(()=>{(state.addedWindows ||= []).push(win);});
+  setTool('select');
 }
 function addedWallRect(w){
   const t=w.thickness/2;
@@ -549,6 +611,12 @@ const DASH = 'stroke-dasharray="4 3"';
 function furnSVG(t,w,d,c){
   const x = -w/2, y = -d/2, m = Math.min(w,d);
   switch (t){
+    case 'bunkbed': {
+      const frame='#ac8361';
+      return furnSVG('bed',w,d,c) + rc(x,y,w*.045,d,frame)
+        + rc(-x-w*.045,y,w*.045,d*.75,frame)
+        + rc(x,-y-d*.025,w,d*.025,frame);
+    }
     case 'bed': {
       let s = rc(x,y,w,d,'#fbf8f2','rx="30"') + rc(x,y,w,Math.min(90,d*.05),shade(c,.62),'rx="20"');
       const ph = Math.min(360,d*.18), py = y+150;
@@ -676,20 +744,23 @@ function renderWalls(){
     let fill = k==='b' ? (ui.layers.bearing ? '#b8412c' : '#26241f') : k==='low' ? '#e9e3d8' : k==='e' ? '#8f897d' : '#a7a195';
     let ex = k==='low' ? 'stroke="#8f897d" stroke-width="1" vector-effect="non-scaling-stroke"' : '';
     if (dem) return '';
-    return wallDoorPieces(w).pieces.map(r=>`<rect class="wall" data-wall="${id}" x="${r[0]}" y="${r[1]}" width="${r[2]-r[0]}" height="${r[3]-r[1]}" fill="${fill}" ${ex}/>`).join('');
+    return partitionLayout(w,id).pieces.map(r=>`<rect class="wall" data-wall="${id}" ${k==='n'?'data-window-host':''} x="${r[0]}" y="${r[1]}" width="${r[2]-r[0]}" height="${r[3]-r[1]}" fill="${fill}" ${ex}/>`).join('');
   }).join('');
-  s += (state.addedWalls || []).map(w=>wallDoorPieces(addedWallRect(w)).pieces.map(([x0,y0,x1,y1])=>`<rect class="wall added-wall" data-added-wall="${w.id}" x="${x0}" y="${y0}" width="${x1-x0}" height="${y1-y0}" fill="#8d765f"><title>${tr('新建墙体','New wall')} · ${Math.round(Math.hypot(w.x1-w.x0,w.y1-w.y0))} mm</title></rect>`).join('')).join('');
+  s += (state.addedWalls || []).map(w=>partitionLayout(addedWallRect(w),'added:'+w.id,w.height).pieces.map(([x0,y0,x1,y1])=>`<rect class="wall added-wall" data-window-host data-added-wall="${esc(w.id)}" x="${x0}" y="${y0}" width="${x1-x0}" height="${y1-y0}" fill="#8d765f"><title>${tr('新建墙体','New wall')} · ${Math.round(Math.hypot(w.x1-w.x0,w.y1-w.y0))} mm</title></rect>`).join('')).join('');
   $('#gWalls').innerHTML = s;
 }
 
 function renderOpenings(){
   const WS = 'stroke="#4f7394" stroke-width="1" vector-effect="non-scaling-stroke"';
   let s = '';
-  WINS.forEach(([x0,y0,x1,y1]) => {
+  const drawnWindows=WINS.map(rect=>({rect})).concat(installedWindows());
+  drawnWindows.forEach(({rect:[x0,y0,x1,y1],id}) => {
+    if(id) s+='<g data-installed-window="'+esc(id)+'" style="cursor:pointer">';
     const w = x1-x0, h = y1-y0;
     s += `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#f7fbfd" ${WS}/>`;
     if (w >= h) [1/3,2/3].forEach(t => s += `<line x1="${x0}" y1="${y0+h*t}" x2="${x1}" y2="${y0+h*t}" ${WS}/>`);
     else [1/3,2/3].forEach(t => s += `<line x1="${x0+w*t}" y1="${y0}" x2="${x0+w*t}" y2="${y1}" ${WS}/>`);
+    if(id) s+='</g>';
   });
   const DS = 'stroke="#3d3a34" stroke-width="1" vector-effect="non-scaling-stroke"';
   [...DOORS.map((d,i)=>({...d,originalId:'d'+i})),...(state.addedDoors||[]).map(addedDoorGeometry)].forEach(d => {
@@ -820,6 +891,36 @@ function renderPanel(){
     $('#deleteOpening').onclick=deleteSel;return;
   }
   if (ui.sel?.kind === 'wall'){ const w=getAddedWall(ui.sel.id); if(w){p.innerHTML=wallPanel(w);bindWallPanel(w);return;} }
+  if(ui.sel?.kind==='window'){
+    const win=installedWindows().find(w=>w.id===ui.sel.id);
+    if(win){
+      const host=windowHosts().find(item=>item.host===win.host);
+      const axis=host.rect[3]-host.rect[1]>host.rect[2]-host.rect[0]?1:0;
+      const center=(win.rect[axis]+win.rect[axis+2])/2;
+      const span=partitionLayout(host.rect,host.host,host.height,win.id).pieces
+        .find(r=>r[axis]<=center && center<=r[axis+2]);
+      const maxWidth=Math.floor(2*Math.min(center-span[axis],span[axis+2]-center)+0.001);
+      p.innerHTML=`<section><h3>${tr('室内窗','Interior window')}</h3>
+        <form id="windowSize"><div class="form">
+        <label>${tr('窗宽','Width')} (mm)<input name="width" type="number" min="300" max="${maxWidth}" value="${win.width}" required></label>
+        <label>${tr('窗高','Height')} (mm)<input name="height" type="number" min="1" max="${host.height}" value="${win.head-win.sill}" required></label>
+        <label>${tr('窗台离地','Sill above floor')} (mm)<input name="sill" type="number" min="0" max="${host.height-1}" value="${win.sill}" required></label>
+        </div><p>${tr('当前位置最大窗宽','Maximum width here')} ${maxWidth} mm · ${tr('墙高','Wall height')} ${host.height} mm</p>
+        <button class="btn" type="submit">${tr('应用尺寸','Apply dimensions')}</button></form>
+        <div class="actions"><button class="btn danger" id="aDel">${tr('删除窗户','Remove window')}</button><button class="btn" id="back">${tr('返回','Back')}</button></div></section>`;
+      $('#windowSize').onsubmit=e=>{
+        e.preventDefault();
+        const fields=e.currentTarget.elements;
+        const width=fields.width.valueAsNumber, sill=fields.sill.valueAsNumber;
+        const head=sill+fields.height.valueAsNumber;
+        if(head>host.height) return toast(tr('窗台离地高度加窗高不能超过墙高','Sill height plus window height must fit the wall'));
+        const saved=state.addedWindows.find(item=>item.id===win.id);
+        if(saved && (width!==saved.width || sill!==saved.sill || head!==saved.head))
+          mutate(()=>Object.assign(saved,{width,sill,head}));
+      };
+      $('#aDel').onclick=deleteSel; $('#back').onclick=()=>select(null); return;
+    }
+  }
   if (ui.sel?.kind === 'addedDoor'){ const d=getAddedDoor(ui.sel.id); if(d){p.innerHTML=doorPanel(d);bindDoorPanel(d);return;} }
   if (ui.sel?.kind === 'room'){ p.innerHTML = roomPanel(ROOMS.find(r => r.id === ui.sel.id)); bindRoomPanel(); return; }
   p.innerHTML = overviewPanel(); bindOverview();
@@ -1025,7 +1126,7 @@ function bindDoorPanel(d){const upd=fn=>mutate(()=>{const g=getAddedDoor(d.id);i
 /* ======================= 操作 ======================= */
 function select(sel){ ui.sel = sel; renderSel(); renderPanel(); }
 function rotateSel(d){ if (ui.sel?.kind==='furn') mutate(() => { const f = getF(ui.sel.id); f.rot = norm(f.rot + d); }); }
-function deleteSel(){ if(ui.sel?.kind==='opening')return removeOpening(ui.sel.id); if(ui.sel?.kind==='wall'){const id=ui.sel.id;ui.sel=null;return mutate(()=>state.addedWalls=state.addedWalls.filter(w=>w.id!==id));} if(ui.sel?.kind==='addedDoor'){const id=ui.sel.id;ui.sel=null;return mutate(()=>state.addedDoors=state.addedDoors.filter(d=>d.id!==id));} if (ui.sel?.kind==='furn'){ const id = ui.sel.id; ui.sel = null; mutate(() => state.furniture = state.furniture.filter(f => f.id !== id)); } }
+function deleteSel(){ if(ui.sel?.kind==='window'){const id=ui.sel.id;ui.sel=null;return mutate(()=>state.addedWindows=state.addedWindows.filter(w=>w.id!==id));} if(ui.sel?.kind==='opening')return removeOpening(ui.sel.id); if(ui.sel?.kind==='wall'){const id=ui.sel.id;ui.sel=null;return mutate(()=>{state.addedWalls=state.addedWalls.filter(w=>w.id!==id);state.addedWindows=(state.addedWindows||[]).filter(w=>w.host!=='added:'+id);});} if(ui.sel?.kind==='addedDoor'){const id=ui.sel.id;ui.sel=null;return mutate(()=>state.addedDoors=state.addedDoors.filter(d=>d.id!==id));} if (ui.sel?.kind==='furn'){ const id = ui.sel.id; ui.sel = null; mutate(() => state.furniture = state.furniture.filter(f => f.id !== id)); } }
 function duplicateSel(){
   if (ui.sel?.kind !== 'furn') return;
   const f = getF(ui.sel.id), n = {...f, id:uid(), cx:f.cx+200, cy:f.cy+200};
@@ -1069,7 +1170,7 @@ function setTool(t){
   renderMeasure();
 }
 function syncModeHint(){
-  const hints = {select:'',
+  const hints = {select:'',window:tr('点击绿色墙段安装室内窗','Click an interior partition or new wall to install a window'),
     measure:COARSE ? tr('按住拖出测量线，或依次点两点 · 靠近墙面自动吸附 · 点「选择」退出', 'Hold and drag a line, or tap two points · snaps to walls · tap "Select" to exit')
       : tr('点击两点（或按住拖动）测量距离 · 靠近墙面自动吸附 · Shift 锁定水平/垂直 · Esc 取消', 'Click two points (or drag) to measure · snaps to walls · Shift locks horizontal/vertical · Esc cancels'),
     demolish:tr('点击薄隔墙或门拆除 · 在右侧已拆除列表恢复，或撤销 · 黑色承重墙不可拆', 'Click a thin partition or door to remove it · restore from the removed list or undo · black bearing walls cannot be removed'),
@@ -1191,6 +1292,8 @@ svg.addEventListener('pointerdown', e => {
     else finishWall(ui.wallA,q);
     renderMeasure();return;
   }
+  if(ui.tool==='window') return installWindow(p,t);
+  if(ui.tool==='select' && t.closest('[data-installed-window]')) return select({kind:'window',id:t.closest('[data-installed-window]').dataset.installedWindow});
   if(ui.tool==='door'){const q=snapPoint(p,false),d={id:uid(),x:q.x,y:q.y,width:900,vertical:false,openSide:'left'};ui.sel={kind:'addedDoor',id:d.id};mutate(()=>{state.addedDoors ||= [];state.addedDoors.push(d);});setTool('select');toast(tr('已安装门，可在属性面板设置开口方向','Door placed; set swing direction in Properties'));return;}
   const h = t.closest('[data-handle]');
   if (h && ui.sel?.kind === 'furn'){
@@ -1773,6 +1876,27 @@ const plate = (g, r, x, y, z) => g.add(lathe([[0, 0], [r*.6, 0], [r*.72, .008], 
 function buildFurniture(f){
   const g = new THREE.Group(), w = M(f.w), d = M(f.d), c = f.color || '#ddd', bz = -d/2, R = rng(Math.round(f.w*7 + f.d*13 + f.cx + f.cy));
   switch (f.type){
+    case 'bunkbed': {
+      const frame=woodM('#a67f60'), bedding=fabric(c);
+      const post=Math.min(.045,w*.08,d*.04), side=(w-post)/2, end=(d-post)/2;
+      for(const x of [-side,side]) for(const z of [-end,end])
+        g.add(box(post,1.8,post,frame,x,0,z));
+      for(const base of [.25,1.3]){
+        g.add(box(w,.075,d,frame,0,base,0));
+        g.add(rbox(w*.90,.12,d*.94,'#faf6ef',0,base+.075,0,.035));
+        g.add(rbox(w*.90,.06,d*.63,bedding,0,base+.19,d*.15,.025));
+        g.add(rbox(w*.68,.09,d*.17,'#fffaf3',0,base+.19,-d*.33,.035));
+      }
+      for(const rail of [1.58,1.74]){
+        g.add(box(post,.06,d,frame,-side,rail,0),box(post,.06,d*.75,frame,side,rail,-d*.125));
+        for(const z of [-end,end]) g.add(box(w,.06,post,frame,0,rail,z));
+      }
+      const ladderStart=d*.25;
+      g.add(box(post,1.8,post,frame,side,0,ladderStart));
+      for(const rung of [.27,.54,.81,1.08,1.35])
+        g.add(box(post,.035,end-ladderStart,frame,side,rung,(end+ladderStart)/2));
+      break;
+    }
     case 'bed': {
       const fr = woodM('#8d7258'), fab = fabric(c), fh = .3, mt = .22, top = fh + mt, n = Math.max(3, Math.round(w/.28)), sw = (w - .04)/n;
       g.add(box(w - .12, .06, d - .14, '#4a3e33', 0, 0, .03), rbox(w, fh - .06, d - .08, fr, 0, .06, .04, .015));        // 内缩踢脚 + 床箱
@@ -2295,15 +2419,20 @@ function buildArch(){
   [...DOORS, ...SLIDES].forEach(d => { const [x0, y0, x1, y1] = d.rect; const s = box(M(x1-x0), .012, M(y1-y0), mat('#d8d0c0', {roughness:.3}), wx((x0+x1)/2), 0, wz((y0+y1)/2)); s.castShadow = false; archFloor.add(s); });
   WALLS.forEach((w, i) => {
     if (state.demolished.includes('w'+i)) return;
-    const h=w[4]==='low'?Math.min(1,top):top,parts=wallDoorPieces(w);parts.pieces.forEach(r=>{wallBox(r,0,h);colliders.push([wx(r[0]),wz(r[1]),wx(r[2]),wz(r[3])]);});parts.holes.forEach(r=>wallBox(r,2.1,h));
+    const h=w[4]==='low'?Math.min(1,top):top,parts=partitionLayout(w,'w'+i);parts.pieces.forEach(r=>{wallBox(r,0,h);colliders.push([wx(r[0]),wz(r[1]),wx(r[2]),wz(r[3])]);});parts.holes.forEach(r=>wallBox(r,2.1,h));
   });
-  (state.addedWalls || []).forEach(w=>{const topWall=Math.min(top,w.height/1000),parts=wallDoorPieces(addedWallRect(w));parts.pieces.forEach(r=>{wallBox(r,0,topWall);colliders.push([wx(r[0]),wz(r[1]),wx(r[2]),wz(r[3])]);});parts.holes.forEach(r=>wallBox(r,2.1,topWall));});
+  (state.addedWalls || []).forEach(w=>{const topWall=Math.min(top,w.height/1000),parts=partitionLayout(addedWallRect(w),'added:'+w.id,w.height);parts.pieces.forEach(r=>{wallBox(r,0,topWall);colliders.push([wx(r[0]),wz(r[1]),wx(r[2]),wz(r[3])]);});parts.holes.forEach(r=>wallBox(r,2.1,topWall));});
   // 门洞、飘窗洞口上方过梁
   [...liveDoors().map(d => [d.rect, 2.1]), ...liveSlides().map(s => [s.rect, s.v ? 2.4 : 2.1]), ...(currentPlan.lintels || []).map(l => [l.rect,l.height/1000])]
     .forEach(([r, h]) => { if (top > h) wallBox(r, h, top); });
-  WINS.forEach((r, i) => {
-    const [sill,head] = (currentPlan.windowHeights?.[i] || [900,2400]).map(v=>v/1000);
-    wallBox(r, 0, Math.min(sill, top)); if (top > head) wallBox(r, head, top);
+  const windows3D=WINS.map((rect,i)=>{
+    const [sill,head]=currentPlan.windowHeights?.[i] || [900,2400];
+    return {rect,sill,head};
+  }).concat(installedWindows());
+  windows3D.forEach(win=>{
+    const r=win.rect,sill=win.sill/1000,head=win.head/1000;
+    const wallTop=Math.min(top,(win.height??Infinity)/1000);
+    wallBox(r, 0, Math.min(sill, wallTop)); if (wallTop > head) wallBox(r, head, wallTop);
     colliders.push([wx(r[0]), wz(r[1]), wx(r[2]), wz(r[3])]);
     const gTop = Math.min(head, top); if (gTop <= sill) return;
     const [x0, y0, x1, y1] = r, hz = (x1-x0) >= (y1-y0), L = M(hz ? x1-x0 : y1-y0), gh = gTop - sill, cx = wx((x0+x1)/2), cz = wz((y0+y1)/2);
@@ -2364,7 +2493,7 @@ function buildLabels(){
 // 只重建变化的部分
 function sync(force){
   if (!inited || (!active && !force)) return;
-  const a = JSON.stringify([state.rooms, state.demolished, state.removedOpenings, state.addedWalls, state.addedDoors, opt.cut]), f = JSON.stringify(state.furniture), l = JSON.stringify([state.rooms, opt.cut]);
+  const a = JSON.stringify([state.rooms, state.demolished, state.removedOpenings, state.addedWalls, state.addedDoors, state.addedWindows, opt.cut]), f = JSON.stringify(state.furniture), l = JSON.stringify([state.rooms, opt.cut]);
   if (force || a !== sigArch){ sigArch = a; buildArch(); }
   if (force || f !== sigFurn){ sigFurn = f; buildFurn(); }
   if (force || l !== sigLabels){ sigLabels = l; buildLabels(); }

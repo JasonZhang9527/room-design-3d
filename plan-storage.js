@@ -47,7 +47,17 @@ function normalizeDesign(s,p){
   assertData(!s.measures || Array.isArray(s.measures),'测量数据无效');
   const measures=copyData(s.measures || []);
   measures.forEach(m=>assertData(m && [m.a?.x,m.a?.y,m.b?.x,m.b?.y].every(Number.isFinite),'测量数据无效'));
-  return {furniture,rooms,demolished,removedOpenings,addedWalls,addedDoors,measures};
+  const addedWindows=copyData(s.addedWindows ?? []);
+  const windowIds=new Set();
+  assertData(Array.isArray(addedWindows),'安装窗户数据无效');
+  for(const win of addedWindows){
+    assertData(win && typeof win.id==='string' && !windowIds.has(win.id)
+      && typeof win.host==='string' && (win.host.startsWith('added:') ? wallIds.has(win.host.slice(6)) : /^w[0-9]+$/.test(win.host) && p.walls[Number(win.host.slice(1))]?.[4]==='n')
+      && [win.position,win.width,win.sill,win.head].every(Number.isFinite)
+      && win.position>=0 && win.position<=1 && win.width>=300 && win.sill>=0 && win.head>win.sill,'安装窗户数据无效');
+    windowIds.add(win.id);
+  }
+  return {furniture,rooms,demolished,removedOpenings,addedWalls,addedDoors,addedWindows,measures};
 }
 function persistDB(){
   try { localStorage.setItem(DESIGN_STORE,JSON.stringify(designDB)); $('#saveStatus').textContent=tr('已保存到本机','Saved locally'); return true; }
