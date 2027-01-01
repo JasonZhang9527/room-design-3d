@@ -32,6 +32,10 @@ function normalizeDesign(s,p){
   const types = new Set(LIB.flatMap(c=>c.items.map(i=>i[0]))), ids=new Set();
   const furniture=s.furniture.map(f=>{
     assertData(f && types.has(f.type) && typeof f.name==='string' && ['cx','cy','w','d','rot'].every(k=>Number.isFinite(f[k])) && f.w>0 && f.d>0 && /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(f.color),'家具数据无效');
+    if(f.type==='painting'){
+      assertData(f.artHeight===undefined || (Number.isFinite(f.artHeight) && f.artHeight>0),'挂画高度无效');
+      assertData(f.bottomHeight===undefined || (Number.isFinite(f.bottomHeight) && f.bottomHeight>=0),'挂画离地高度无效');
+    }
     const g=copyData(f); if(typeof g.id!=='string' || ids.has(g.id))g.id=uid(); ids.add(g.id); return g;
   });
   const rooms={}; p.rooms.forEach(r=>{const v=s.rooms?.[r.id]; rooms[r.id]={name:typeof v?.name==='string'?v.name:r.name,mat:MATS[v?.mat]?v.mat:r.mat};});
